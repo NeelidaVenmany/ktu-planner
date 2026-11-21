@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase";
+import Link from "next/link";
 
 export default function Home() {
   const router = useRouter();
@@ -44,6 +45,7 @@ export default function Home() {
     <main className="min-h-screen p-6 bg-gray-50">
       <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
       <p className="mt-2 text-gray-700">Logged in as {email}</p>
+      <Link href="/subjects" className="mt-4 block text-blue-600">View subjects →</Link>
       <button
         onClick={signOut}
         className="mt-4 bg-gray-900 text-white rounded-lg px-4 py-2"
