@@ -4,6 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase";
+import {
+  confidenceStyle,
+  latestByTopic,
+  percent,
+  topicKey,
+  type ProgressRow,
+} from "@/lib/progress";
 
 type Module = { id: number; number: number; title: string | null; topics: string[] };
 type Subject = { id: number; code: string; name: string };
@@ -13,6 +20,7 @@ export default function SubjectPage() {
   const { code } = useParams<{ code: string }>();
   const [subject, setSubject] = useState<Subject | null>(null);
   const [modules, setModules] = useState<Module[]>([]);
+  const [progress, setProgress] = useState<ProgressRow[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -39,8 +47,18 @@ export default function SubjectPage() {
         .select("id, number, title, topics")
         .eq("subject_id", s.id)
         .order("number");
-      if (e2) setError(e2.message);
-      else setModules(m ?? []);
+      if (e2) { setError(e2.message); setLoading(false); return; }
+      const mods = (m ?? []) as Module[];
+      setModules(mods);
+
+      if (mods.length > 0) {
+        const { data: p, error: e3 } = await supabase
+          .from("progress")
+          .select("module_id, topic, confidence, minutes_spent, studied_at")
+          .in("module_id", mods.map((x) => x.id));
+        if (e3) { setError(e3.message); setLoading(false); return; }
+        setProgress((p ?? []) as ProgressRow[]);
+      }
       setLoading(false);
     }
     load();
@@ -50,25 +68,73 @@ export default function SubjectPage() {
   if (error) return <main className="p-6 text-red-600">Error: {error}</main>;
   if (!subject) return <main className="p-6">Subject not found.</main>;
 
+  const latest = latestByTopic(progress);
+  const totalTopics = modules.reduce((n, m) => n + m.topics.length, 0);
+  const coveredTopics = modules.reduce(
+    (n, m) => n + m.topics.filter((t) => latest.has(topicKey(m.id, t))).length,
+    0
+  );
+  const overall = percent(coveredTopics, totalTopics);
+
   return (
     <main className="min-h-screen p-6 bg-gray-50">
       <Link href="/subjects" className="text-sm text-blue-600">← All subjects</Link>
       <p className="mt-2 text-xs text-gray-500">{subject.code}</p>
       <h1 className="text-2xl font-bold text-gray-900">{subject.name}</h1>
 
+      <div className="mt-3 bg-white rounded-xl shadow p-4">
+        <p className="text-sm text-gray-700">
+          Coverage: {coveredTopics} of {totalTopics} topics ({overall}%)
+        </p>
+        <div className="mt-2 h-2 rounded-full bg-gray-200">
+          <div
+            className="h-2 rounded-full bg-blue-600"
+            style={{ width: `${overall}%` }}
+          />
+        </div>
+      </div>
+
       <div className="mt-4 space-y-4">
-        {modules.map((m) => (
-          <section key={m.id} className="bg-white rounded-xl shadow p-4">
-            <h2 className="font-semibold text-gray-900">
-              Module {m.number}{m.title ? `: ${m.title}` : ""}
-            </h2>
-            <ul className="mt-2 list-disc pl-5 space-y-1 text-sm text-gray-700">
-              {m.topics.map((t, i) => (
-                <li key={i}>{t}</li>
-              ))}
-            </ul>
-          </section>
-        ))}
+        {modules.map((m) => {
+          const covered = m.topics.filter((t) => latest.has(topicKey(m.id, t))).length;
+          return (
+            <section key={m.id} className="bg-white rounded-xl shadow p-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-semibold text-gray-900">
+                  Module {m.number}{m.title ? `: ${m.title}` : ""}
+                </h2>
+                <span className="text-xs text-gray-500">
+                  {covered}/{m.topics.length} covered
+                </span>
+              </div>
+              <ul className="mt-2 space-y-2 text-sm text-gray-700">
+                {m.topics.map((t, i) => {
+                  const row = latest.get(topicKey(m.id, t));
+                  return (
+                    <li key={i} className="flex items-start justify-between gap-3">
+                      <span>{t}</span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${confidenceStyle(
+                            row?.confidence
+                          )}`}
+                        >
+                          {row ? `${row.confidence}/5` : "new"}
+                        </span>
+                        <Link
+                          href={`/log?module=${m.id}&topic=${encodeURIComponent(t)}`}
+                          className="text-xs text-blue-600"
+                        >
+                          Log
+                        </Link>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
       </div>
     </main>
   );

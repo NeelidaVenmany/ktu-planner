@@ -2,25 +2,57 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase";
 import Link from "next/link";
+import { createClient } from "@/lib/supabase";
+import { latestByTopic, percent, topicKey, type ProgressRow } from "@/lib/progress";
+
+type Subject = { id: number; code: string; name: string };
+type Module = { id: number; subject_id: number; topics: string[] };
 
 export default function Home() {
   const router = useRouter();
   const [email, setEmail] = useState<string | null>(null);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [modules, setModules] = useState<Module[]>([]);
+  const [progress, setProgress] = useState<ProgressRow[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    async function check() {
+    async function load() {
       try {
-        const { data } = await createClient().auth.getUser();
-        if (!data.user) router.replace("/login");
-        else setEmail(data.user.email ?? "");
+        const supabase = createClient();
+        const { data } = await supabase.auth.getUser();
+        if (!data.user) {
+          router.replace("/login");
+          return;
+        }
+
+        const { data: s, error: e1 } = await supabase
+          .from("subjects")
+          .select("id, code, name")
+          .eq("scheme", "2024")
+          .order("code");
+        if (e1) throw new Error(e1.message);
+
+        const { data: m, error: e2 } = await supabase
+          .from("modules")
+          .select("id, subject_id, topics");
+        if (e2) throw new Error(e2.message);
+
+        const { data: p, error: e3 } = await supabase
+          .from("progress")
+          .select("module_id, topic, confidence, minutes_spent, studied_at");
+        if (e3) throw new Error(e3.message);
+
+        setSubjects((s ?? []) as Subject[]);
+        setModules((m ?? []) as Module[]);
+        setProgress((p ?? []) as ProgressRow[]);
+        setEmail(data.user.email ?? "");
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
     }
-    check();
+    load();
   }, [router]);
 
   async function signOut() {
@@ -41,17 +73,96 @@ export default function Home() {
     return <main className="p-6 text-gray-600">Loading...</main>;
   }
 
+  // ----- stats -----
+  const latest = latestByTopic(progress);
+  const totalTopics = modules.reduce((n, m) => n + m.topics.length, 0);
+  const coveredTopics = modules.reduce(
+    (n, m) => n + m.topics.filter((t) => latest.has(topicKey(m.id, t))).length,
+    0
+  );
+  const totalMinutes = progress.reduce((n, r) => n + r.minutes_spent, 0);
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const weekMinutes = progress
+    .filter((r) => Date.parse(r.studied_at) >= weekAgo)
+    .reduce((n, r) => n + r.minutes_spent, 0);
+  const latestRows = Array.from(latest.values());
+  const avgConfidence =
+    latestRows.length === 0
+      ? null
+      : latestRows.reduce((n, r) => n + r.confidence, 0) / latestRows.length;
+
+  const stats = [
+    { label: "Study time", value: `${Math.round((totalMinutes / 60) * 10) / 10} h` },
+    { label: "Last 7 days", value: `${Math.round((weekMinutes / 60) * 10) / 10} h` },
+    { label: "Sessions", value: String(progress.length) },
+    {
+      label: "Topics covered",
+      value: `${coveredTopics}/${totalTopics} (${percent(coveredTopics, totalTopics)}%)`,
+    },
+    {
+      label: "Avg confidence",
+      value: avgConfidence === null ? "-" : `${avgConfidence.toFixed(1)}/5`,
+    },
+  ];
+
   return (
     <main className="min-h-screen p-6 bg-gray-50">
       <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
-      <p className="mt-2 text-gray-700">Logged in as {email}</p>
-      <Link href="/subjects" className="mt-4 block text-blue-600">View subjects →</Link>
-      <button
-        onClick={signOut}
-        className="mt-4 bg-gray-900 text-white rounded-lg px-4 py-2"
+      <p className="mt-1 text-sm text-gray-600">Logged in as {email}</p>
+
+      <Link
+        href="/log"
+        className="mt-4 inline-block bg-blue-600 text-white rounded-lg px-4 py-2"
       >
-        Sign out
-      </button>
+        + Log study session
+      </Link>
+
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {stats.map((s) => (
+          <div key={s.label} className="bg-white rounded-xl shadow p-3">
+            <p className="text-xs text-gray-500">{s.label}</p>
+            <p className="mt-1 text-lg font-semibold text-gray-900">{s.value}</p>
+          </div>
+        ))}
+      </div>
+
+      <h2 className="mt-6 font-semibold text-gray-900">Coverage by subject</h2>
+      <div className="mt-2 space-y-3">
+        {subjects.map((s) => {
+          const subMods = modules.filter((m) => m.subject_id === s.id);
+          const total = subMods.reduce((n, m) => n + m.topics.length, 0);
+          const covered = subMods.reduce(
+            (n, m) => n + m.topics.filter((t) => latest.has(topicKey(m.id, t))).length,
+            0
+          );
+          const pct = percent(covered, total);
+          return (
+            <Link
+              key={s.id}
+              href={`/subjects/${s.code}`}
+              className="block bg-white rounded-xl shadow p-3"
+            >
+              <div className="flex justify-between text-sm">
+                <span className="text-gray-900">{s.code} - {s.name}</span>
+                <span className="text-gray-500">{pct}%</span>
+              </div>
+              <div className="mt-2 h-2 rounded-full bg-gray-200">
+                <div className="h-2 rounded-full bg-blue-600" style={{ width: `${pct}%` }} />
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+
+      <div className="mt-6 flex gap-4 items-center">
+        <Link href="/subjects" className="text-blue-600">View subjects →</Link>
+        <button
+          onClick={signOut}
+          className="bg-gray-900 text-white rounded-lg px-4 py-2"
+        >
+          Sign out
+        </button>
+      </div>
     </main>
   );
 }
