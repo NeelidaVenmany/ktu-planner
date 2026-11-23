@@ -11,6 +11,15 @@ import {
   topicKey,
   type ProgressRow,
 } from "@/lib/progress";
+import {
+  countdownLabel,
+  countdownStyle,
+  daysUntil,
+  examLabel,
+  formatExamDate,
+  nextExamBySubject,
+  type ExamRow,
+} from "@/lib/exams";
 
 type Module = { id: number; number: number; title: string | null; topics: string[] };
 type Subject = { id: number; code: string; name: string };
@@ -21,6 +30,7 @@ export default function SubjectPage() {
   const [subject, setSubject] = useState<Subject | null>(null);
   const [modules, setModules] = useState<Module[]>([]);
   const [progress, setProgress] = useState<ProgressRow[]>([]);
+  const [exams, setExams] = useState<ExamRow[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
@@ -59,6 +69,15 @@ export default function SubjectPage() {
         if (e3) { setError(e3.message); setLoading(false); return; }
         setProgress((p ?? []) as ProgressRow[]);
       }
+
+      const { data: x, error: e4 } = await supabase
+        .from("exams")
+        .select("id, subject_id, exam_date, session, type")
+        .eq("subject_id", s.id)
+        .order("exam_date");
+      if (e4) { setError(e4.message); setLoading(false); return; }
+      setExams((x ?? []) as ExamRow[]);
+
       setLoading(false);
     }
     load();
@@ -76,11 +95,31 @@ export default function SubjectPage() {
   );
   const overall = percent(coveredTopics, totalTopics);
 
+  const now = new Date();
+  const nextExam = nextExamBySubject(exams, now).get(subject.id);
+  const examDays = nextExam ? daysUntil(nextExam.exam_date, now) : null;
+
   return (
     <main className="min-h-screen p-6 bg-gray-50">
       <Link href="/subjects" className="text-sm text-blue-600">← All subjects</Link>
       <p className="mt-2 text-xs text-gray-500">{subject.code}</p>
       <h1 className="text-2xl font-bold text-gray-900">{subject.name}</h1>
+
+      {nextExam && examDays !== null && (
+        <div className="mt-3 flex items-center justify-between bg-white rounded-xl shadow p-4">
+          <div>
+            <p className="text-sm font-medium text-gray-900">
+              {formatExamDate(nextExam.exam_date)}
+            </p>
+            <p className="text-xs text-gray-500">{examLabel(nextExam)}</p>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-sm font-medium ${countdownStyle(examDays)}`}
+          >
+            {countdownLabel(examDays)}
+          </span>
+        </div>
+      )}
 
       <div className="mt-3 bg-white rounded-xl shadow p-4">
         <p className="text-sm text-gray-700">

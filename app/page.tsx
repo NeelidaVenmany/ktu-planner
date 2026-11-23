@@ -5,6 +5,15 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase";
 import { latestByTopic, percent, topicKey, type ProgressRow } from "@/lib/progress";
+import {
+  countdownLabel,
+  countdownStyle,
+  daysUntil,
+  examLabel,
+  formatExamDate,
+  nextExamBySubject,
+  type ExamRow,
+} from "@/lib/exams";
 
 type Subject = { id: number; code: string; name: string };
 type Module = { id: number; subject_id: number; topics: string[] };
@@ -15,6 +24,7 @@ export default function Home() {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [modules, setModules] = useState<Module[]>([]);
   const [progress, setProgress] = useState<ProgressRow[]>([]);
+  const [exams, setExams] = useState<ExamRow[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -44,9 +54,16 @@ export default function Home() {
           .select("module_id, topic, confidence, minutes_spent, studied_at");
         if (e3) throw new Error(e3.message);
 
+        const { data: x, error: e4 } = await supabase
+          .from("exams")
+          .select("id, subject_id, exam_date, session, type")
+          .order("exam_date");
+        if (e4) throw new Error(e4.message);
+
         setSubjects((s ?? []) as Subject[]);
         setModules((m ?? []) as Module[]);
         setProgress((p ?? []) as ProgressRow[]);
+        setExams((x ?? []) as ExamRow[]);
         setEmail(data.user.email ?? "");
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
@@ -73,7 +90,7 @@ export default function Home() {
     return <main className="p-6 text-gray-600">Loading...</main>;
   }
 
-  // ----- stats -----
+  // ----- study stats -----
   const latest = latestByTopic(progress);
   const totalTopics = modules.reduce((n, m) => n + m.topics.length, 0);
   const coveredTopics = modules.reduce(
@@ -91,7 +108,26 @@ export default function Home() {
       ? null
       : latestRows.reduce((n, r) => n + r.confidence, 0) / latestRows.length;
 
+  // ----- exams -----
+  const now = new Date();
+  const nextBySubject = nextExamBySubject(exams, now);
+  const upcoming = Array.from(nextBySubject.values()).sort((a, b) =>
+    a.exam_date.localeCompare(b.exam_date)
+  );
+  const nextExam = upcoming[0];
+  const nextSubject = nextExam
+    ? subjects.find((s) => s.id === nextExam.subject_id)
+    : undefined;
+
   const stats = [
+    {
+      label: "Next exam",
+      value: nextExam
+        ? `${countdownLabel(daysUntil(nextExam.exam_date, now))}${
+            nextSubject ? ` · ${nextSubject.code}` : ""
+          }`
+        : "-",
+    },
     { label: "Study time", value: `${Math.round((totalMinutes / 60) * 10) / 10} h` },
     { label: "Last 7 days", value: `${Math.round((weekMinutes / 60) * 10) / 10} h` },
     { label: "Sessions", value: String(progress.length) },
@@ -124,6 +160,38 @@ export default function Home() {
             <p className="mt-1 text-lg font-semibold text-gray-900">{s.value}</p>
           </div>
         ))}
+      </div>
+
+      <h2 className="mt-6 font-semibold text-gray-900">Upcoming exams</h2>
+      <div className="mt-2 space-y-2">
+        {upcoming.length === 0 && (
+          <p className="text-sm text-gray-500">No upcoming exams added yet.</p>
+        )}
+        {upcoming.map((e) => {
+          const sub = subjects.find((s) => s.id === e.subject_id);
+          const d = daysUntil(e.exam_date, now);
+          return (
+            <Link
+              key={e.id}
+              href={sub ? `/subjects/${sub.code}` : "/subjects"}
+              className="flex items-center justify-between gap-3 bg-white rounded-xl shadow p-3"
+            >
+              <div>
+                <p className="text-sm text-gray-900">
+                  {sub ? `${sub.code} - ${sub.name}` : "Subject"}
+                </p>
+                <p className="text-xs text-gray-500">
+                  {formatExamDate(e.exam_date)} · {examLabel(e)}
+                </p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${countdownStyle(d)}`}
+              >
+                {countdownLabel(d)}
+              </span>
+            </Link>
+          );
+        })}
       </div>
 
       <h2 className="mt-6 font-semibold text-gray-900">Coverage by subject</h2>
