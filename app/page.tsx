@@ -14,15 +14,22 @@ import {
   nextExamBySubject,
   type ExamRow,
 } from "@/lib/exams";
+import { computeSuggestions, type RevisionModule } from "@/lib/revision";
 
-type Subject = { id: number; code: string; name: string };
-type Module = { id: number; subject_id: number; topics: string[] };
+type Subject = { id: number; code: string; name: string; credits: number | null };
+type RawModule = {
+  id: number;
+  subject_id: number;
+  number: number;
+  topics: string[];
+  weightage: number | string | null;
+};
 
 export default function Home() {
   const router = useRouter();
   const [email, setEmail] = useState<string | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [modules, setModules] = useState<Module[]>([]);
+  const [modules, setModules] = useState<RevisionModule[]>([]);
   const [progress, setProgress] = useState<ProgressRow[]>([]);
   const [exams, setExams] = useState<ExamRow[]>([]);
   const [error, setError] = useState("");
@@ -39,14 +46,14 @@ export default function Home() {
 
         const { data: s, error: e1 } = await supabase
           .from("subjects")
-          .select("id, code, name")
+          .select("id, code, name, credits")
           .eq("scheme", "2024")
           .order("code");
         if (e1) throw new Error(e1.message);
 
         const { data: m, error: e2 } = await supabase
           .from("modules")
-          .select("id, subject_id, topics");
+          .select("id, subject_id, number, topics, weightage");
         if (e2) throw new Error(e2.message);
 
         const { data: p, error: e3 } = await supabase
@@ -60,8 +67,18 @@ export default function Home() {
           .order("exam_date");
         if (e4) throw new Error(e4.message);
 
-        setSubjects((s ?? []) as Subject[]);
-        setModules((m ?? []) as Module[]);
+        const subs = (s ?? []) as Subject[];
+        setSubjects(subs);
+        setModules(
+          ((m ?? []) as RawModule[]).map((r) => ({
+            id: r.id,
+            subject_id: r.subject_id,
+            number: r.number,
+            topics: r.topics,
+            weightage: r.weightage === null ? null : Number(r.weightage),
+            credits: subs.find((x) => x.id === r.subject_id)?.credits ?? null,
+          }))
+        );
         setProgress((p ?? []) as ProgressRow[]);
         setExams((x ?? []) as ExamRow[]);
         setEmail(data.user.email ?? "");
@@ -111,13 +128,16 @@ export default function Home() {
   // ----- exams -----
   const now = new Date();
   const nextBySubject = nextExamBySubject(exams, now);
-  const upcoming = Array.from(nextBySubject.values()).sort((a, b) =>
-    a.exam_date.localeCompare(b.exam_date)
+  const upcoming: ExamRow[] = Array.from(nextBySubject.values()).sort(
+    (a: ExamRow, b: ExamRow) => a.exam_date.localeCompare(b.exam_date)
   );
   const nextExam = upcoming[0];
   const nextSubject = nextExam
     ? subjects.find((s) => s.id === nextExam.subject_id)
     : undefined;
+
+  // ----- revision suggestions -----
+  const suggestions = computeSuggestions(modules, progress, exams, now).slice(0, 5);
 
   const stats = [
     {
@@ -162,12 +182,39 @@ export default function Home() {
         ))}
       </div>
 
+      <h2 className="mt-6 font-semibold text-gray-900">Study next</h2>
+      <div className="mt-2 space-y-2">
+        {suggestions.length === 0 && (
+          <p className="text-sm text-gray-500">
+            Nothing to suggest yet. Suggestions appear once a subject has an upcoming exam.
+          </p>
+        )}
+        {suggestions.map((s) => {
+          const sub = subjects.find((x) => x.id === s.subjectId);
+          return (
+            <Link
+              key={`${s.moduleId}::${s.topic}`}
+              href={`/log?module=${s.moduleId}&topic=${encodeURIComponent(s.topic)}`}
+              className="block bg-white rounded-xl shadow p-3"
+            >
+              <p className="text-xs text-gray-500">
+                {sub ? sub.code : "Subject"} · Module {s.moduleNumber}
+              </p>
+              <p className="mt-1 text-sm text-gray-900">{s.topic}</p>
+              {s.reasons.length > 0 && (
+                <p className="mt-1 text-xs text-gray-500">{s.reasons.join(" · ")}</p>
+              )}
+            </Link>
+          );
+        })}
+      </div>
+
       <h2 className="mt-6 font-semibold text-gray-900">Upcoming exams</h2>
       <div className="mt-2 space-y-2">
         {upcoming.length === 0 && (
           <p className="text-sm text-gray-500">No upcoming exams added yet.</p>
         )}
-        {upcoming.map((e) => {
+        {upcoming.map((e: ExamRow) => {
           const sub = subjects.find((s) => s.id === e.subject_id);
           const d = daysUntil(e.exam_date, now);
           return (
