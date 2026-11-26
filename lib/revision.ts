@@ -1,5 +1,10 @@
 import { daysUntil, nextExamBySubject, type ExamRow } from "./exams";
-import { latestByTopic, topicKey, type ProgressRow } from "./progress";
+import {
+  lastStudiedByTopic,
+  revisionCounts,
+  topicKey,
+  type ProgressRow,
+} from "./progress";
 
 export type RevisionModule = {
   id: number;
@@ -17,7 +22,7 @@ export type Suggestion = {
   topic: string;
   score: number;
   daysToExam: number;
-  confidence: number | null; // null = never studied
+  revisions: number; // 0 = never studied
   reasons: string[];
 };
 
@@ -29,14 +34,17 @@ export const WEIGHTS = {
   credits: 1,
 };
 
+// A topic revised this many times counts as well revised.
+export const TARGET_REVISIONS = 3;
+
 // 1 / max(daysToExam, 1): closer exam = higher score, capped at 1.
 export function urgencyScore(daysToExam: number): number {
   return 1 / Math.max(daysToExam, 1);
 }
 
-// (5 - confidence) / 4: confidence 1 -> 1, confidence 5 -> 0.
-export function weaknessScore(confidence: number): number {
-  return (5 - confidence) / 4;
+// Fewer revisions = weaker: 0 -> 1, 1 -> 0.67, 2 -> 0.33, 3 or more -> 0.
+export function weaknessScore(revisions: number): number {
+  return Math.max(TARGET_REVISIONS - revisions, 0) / TARGET_REVISIONS;
 }
 
 // min(daysSince / 14, 1): not studied for 14+ days = 1.
@@ -58,14 +66,14 @@ export function normalizeCredits(c: number | null | undefined, max: number): num
 
 export function scoreTopic(input: {
   daysToExam: number;
-  confidence: number | null;
+  revisions: number;
   daysSinceStudied: number | null;
   weightage: number; // already 0-1
   credits?: number; // already 0-1, optional
 }): number {
-  const untouched = input.confidence === null || input.daysSinceStudied === null;
+  const untouched = input.revisions === 0 || input.daysSinceStudied === null;
   const urgency = urgencyScore(input.daysToExam);
-  const weakness = untouched ? 0 : weaknessScore(input.confidence as number);
+  const weakness = untouched ? 0 : weaknessScore(input.revisions);
   const staleness = untouched ? 0 : stalenessScore(input.daysSinceStudied as number);
 
   return (
@@ -78,7 +86,7 @@ export function scoreTopic(input: {
   );
 }
 
-// Ranks every topic of every subject that has an upcoming exam.
+// Ranks every topic of every subject whose exam has not finished yet.
 export function computeSuggestions(
   modules: RevisionModule[],
   progress: ProgressRow[],
@@ -86,7 +94,8 @@ export function computeSuggestions(
   now: Date = new Date()
 ): Suggestion[] {
   const nextExam = nextExamBySubject(exams, now);
-  const latest = latestByTopic(progress);
+  const counts = revisionCounts(progress);
+  const lastStudied = lastStudiedByTopic(progress);
   const maxWeightage = modules.reduce(
     (max, m) => (m.weightage !== null && m.weightage > max ? m.weightage : max),
     0
@@ -99,23 +108,22 @@ export function computeSuggestions(
   const out: Suggestion[] = [];
   for (const m of modules) {
     const exam = nextExam.get(m.subject_id);
-    if (!exam) continue; // no upcoming exam for this subject
+    if (!exam) continue; // no upcoming exam, or the exam is over
     const days = daysUntil(exam.exam_date, now);
     const w = normalizeWeightage(m.weightage, maxWeightage);
     const c = normalizeCredits(m.credits, maxCredits);
 
     for (const topic of m.topics) {
-      const row = latest.get(topicKey(m.id, topic));
-      const confidence = row ? row.confidence : null;
-      const daysSince = row
-        ? (now.getTime() - Date.parse(row.studied_at)) / 86400000
-        : null;
+      const key = topicKey(m.id, topic);
+      const revisions = counts.get(key) ?? 0;
+      const last = lastStudied.get(key);
+      const daysSince = last ? (now.getTime() - Date.parse(last)) / 86400000 : null;
 
       const reasons: string[] = [];
       if (days <= 7) reasons.push(days <= 1 ? "Exam very soon" : `Exam in ${days} days`);
-      if (confidence === null) reasons.push("Not studied yet");
+      if (revisions === 0) reasons.push("Not studied yet");
       else {
-        if (confidence <= 2) reasons.push(`Low confidence (${confidence}/5)`);
+        reasons.push(`Revised ${revisions}×`);
         if (daysSince !== null && daysSince >= 7) {
           reasons.push(`Last studied ${Math.floor(daysSince)} days ago`);
         }
@@ -129,13 +137,13 @@ export function computeSuggestions(
         topic,
         score: scoreTopic({
           daysToExam: days,
-          confidence,
+          revisions,
           daysSinceStudied: daysSince,
           weightage: w,
           credits: c,
         }),
         daysToExam: days,
-        confidence,
+        revisions,
         reasons,
       });
     }

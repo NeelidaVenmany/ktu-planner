@@ -4,7 +4,14 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase";
-import { latestByTopic, percent, topicKey, type ProgressRow } from "@/lib/progress";
+import {
+  formatMinutes,
+  isToday,
+  percent,
+  revisionCounts,
+  topicKey,
+  type ProgressRow,
+} from "@/lib/progress";
 import {
   countdownLabel,
   countdownStyle,
@@ -58,7 +65,7 @@ export default function Home() {
 
         const { data: p, error: e3 } = await supabase
           .from("progress")
-          .select("module_id, topic, confidence, minutes_spent, studied_at");
+          .select("module_id, topic, minutes_spent, studied_at");
         if (e3) throw new Error(e3.message);
 
         const { data: x, error: e4 } = await supabase
@@ -76,7 +83,7 @@ export default function Home() {
             number: r.number,
             topics: r.topics,
             weightage: r.weightage === null ? null : Number(r.weightage),
-            credits: subs.find((x) => x.id === r.subject_id)?.credits ?? null,
+            credits: subs.find((y) => y.id === r.subject_id)?.credits ?? null,
           }))
         );
         setProgress((p ?? []) as ProgressRow[]);
@@ -107,26 +114,19 @@ export default function Home() {
     return <main className="p-6 text-gray-600">Loading...</main>;
   }
 
+  const now = new Date();
+
   // ----- study stats -----
-  const latest = latestByTopic(progress);
+  const counts = revisionCounts(progress);
   const totalTopics = modules.reduce((n, m) => n + m.topics.length, 0);
   const coveredTopics = modules.reduce(
-    (n, m) => n + m.topics.filter((t) => latest.has(topicKey(m.id, t))).length,
+    (n, m) => n + m.topics.filter((t) => (counts.get(topicKey(m.id, t)) ?? 0) > 0).length,
     0
   );
-  const totalMinutes = progress.reduce((n, r) => n + r.minutes_spent, 0);
-  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const weekMinutes = progress
-    .filter((r) => Date.parse(r.studied_at) >= weekAgo)
-    .reduce((n, r) => n + r.minutes_spent, 0);
-  const latestRows = Array.from(latest.values());
-  const avgConfidence =
-    latestRows.length === 0
-      ? null
-      : latestRows.reduce((n, r) => n + r.confidence, 0) / latestRows.length;
+  const todayRows = progress.filter((r) => isToday(r.studied_at, now));
+  const todayMinutes = todayRows.reduce((n, r) => n + r.minutes_spent, 0);
 
-  // ----- exams -----
-  const now = new Date();
+  // ----- exams (finished exams are left out) -----
   const nextBySubject = nextExamBySubject(exams, now);
   const upcoming: ExamRow[] = Array.from(nextBySubject.values()).sort(
     (a: ExamRow, b: ExamRow) => a.exam_date.localeCompare(b.exam_date)
@@ -148,16 +148,11 @@ export default function Home() {
           }`
         : "-",
     },
-    { label: "Study time", value: `${Math.round((totalMinutes / 60) * 10) / 10} h` },
-    { label: "Last 7 days", value: `${Math.round((weekMinutes / 60) * 10) / 10} h` },
-    { label: "Sessions", value: String(progress.length) },
+    { label: "Studied today", value: formatMinutes(todayMinutes) },
+    { label: "Revisions today", value: String(todayRows.length) },
     {
       label: "Topics covered",
       value: `${coveredTopics}/${totalTopics} (${percent(coveredTopics, totalTopics)}%)`,
-    },
-    {
-      label: "Avg confidence",
-      value: avgConfidence === null ? "-" : `${avgConfidence.toFixed(1)}/5`,
     },
   ];
 
@@ -173,7 +168,7 @@ export default function Home() {
         + Log study session
       </Link>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="mt-4 grid grid-cols-2 gap-3">
         {stats.map((s) => (
           <div key={s.label} className="bg-white rounded-xl shadow p-3">
             <p className="text-xs text-gray-500">{s.label}</p>
@@ -186,7 +181,7 @@ export default function Home() {
       <div className="mt-2 space-y-2">
         {suggestions.length === 0 && (
           <p className="text-sm text-gray-500">
-            Nothing to suggest yet. Suggestions appear once a subject has an upcoming exam.
+            Nothing to suggest right now. Suggestions appear for subjects whose exam has not finished yet.
           </p>
         )}
         {suggestions.map((s) => {
@@ -212,7 +207,7 @@ export default function Home() {
       <h2 className="mt-6 font-semibold text-gray-900">Upcoming exams</h2>
       <div className="mt-2 space-y-2">
         {upcoming.length === 0 && (
-          <p className="text-sm text-gray-500">No upcoming exams added yet.</p>
+          <p className="text-sm text-gray-500">No upcoming exams.</p>
         )}
         {upcoming.map((e: ExamRow) => {
           const sub = subjects.find((s) => s.id === e.subject_id);
@@ -247,7 +242,8 @@ export default function Home() {
           const subMods = modules.filter((m) => m.subject_id === s.id);
           const total = subMods.reduce((n, m) => n + m.topics.length, 0);
           const covered = subMods.reduce(
-            (n, m) => n + m.topics.filter((t) => latest.has(topicKey(m.id, t))).length,
+            (n, m) =>
+              n + m.topics.filter((t) => (counts.get(topicKey(m.id, t)) ?? 0) > 0).length,
             0
           );
           const pct = percent(covered, total);

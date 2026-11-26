@@ -25,13 +25,12 @@ export default function LogClient() {
   const [subjectId, setSubjectId] = useState<number | null>(null);
   const [moduleId, setModuleId] = useState<number | null>(null);
   const [topic, setTopic] = useState("");
-  const [confidence, setConfidence] = useState(3);
   const [minutes, setMinutes] = useState(30);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
 
   useEffect(() => {
     async function load() {
@@ -85,9 +84,11 @@ export default function LogClient() {
 
   const subjectModules = modules.filter((x) => x.subject_id === subjectId);
   const currentModule = modules.find((x) => x.id === moduleId);
+  const currentSubject = subjects.find((x) => x.id === subjectId);
   const topics = currentModule?.topics ?? [];
 
   function onSubjectChange(id: number) {
+    setSaved(false);
     setSubjectId(id);
     const first = modules.find((x) => x.subject_id === id);
     setModuleId(first?.id ?? null);
@@ -95,6 +96,7 @@ export default function LogClient() {
   }
 
   function onModuleChange(id: number) {
+    setSaved(false);
     setModuleId(id);
     const mod = modules.find((x) => x.id === id);
     setTopic(mod?.topics[0] ?? "");
@@ -102,7 +104,7 @@ export default function LogClient() {
 
   async function onSave() {
     setError("");
-    setMessage("");
+    setSaved(false);
     if (moduleId === null || !topic) {
       setError("Please choose a subject, module and topic.");
       return;
@@ -116,7 +118,6 @@ export default function LogClient() {
     const { error: insertError } = await supabase.from("progress").insert({
       module_id: moduleId,
       topic,
-      confidence,
       minutes_spent: minutes,
       studied_at: new Date().toISOString(),
     });
@@ -125,7 +126,7 @@ export default function LogClient() {
       setError(insertError.message);
       return;
     }
-    setMessage("Saved! Pick another topic or go back to the dashboard.");
+    setSaved(true);
   }
 
   if (loading) return <main className="p-6 text-gray-600">Loading...</main>;
@@ -171,33 +172,13 @@ export default function LogClient() {
           <select
             className="mt-1 w-full border rounded-lg p-2 text-gray-900"
             value={topic}
-            onChange={(e) => setTopic(e.target.value)}
+            onChange={(e) => { setSaved(false); setTopic(e.target.value); }}
           >
             {topics.map((t, i) => (
               <option key={i} value={t}>{t}</option>
             ))}
           </select>
         </label>
-
-        <div className="text-sm text-gray-700">
-          Confidence (1 = lost, 5 = confident)
-          <div className="mt-1 flex gap-2">
-            {[1, 2, 3, 4, 5].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setConfidence(n)}
-                className={`w-10 h-10 rounded-lg border font-semibold ${
-                  confidence === n
-                    ? "bg-gray-900 text-white border-gray-900"
-                    : "bg-white text-gray-900"
-                }`}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
-        </div>
 
         <label className="block text-sm text-gray-700">
           Minutes spent
@@ -211,7 +192,6 @@ export default function LogClient() {
         </label>
 
         {error && <p className="text-sm text-red-600">{error}</p>}
-        {message && <p className="text-sm text-green-700">{message}</p>}
 
         <button
           type="button"
@@ -221,6 +201,28 @@ export default function LogClient() {
         >
           {saving ? "Saving..." : "Save session"}
         </button>
+
+        {saved && (
+          <div className="rounded-lg bg-green-50 p-3">
+            <p className="text-sm font-medium text-green-700">Saved!</p>
+            <div className="mt-2 flex gap-2">
+              {currentSubject && (
+                <Link
+                  href={`/subjects/${currentSubject.code}`}
+                  className="flex-1 rounded-lg bg-blue-600 px-3 py-2 text-center text-sm text-white"
+                >
+                  Back to {currentSubject.code}
+                </Link>
+              )}
+              <Link
+                href="/"
+                className="flex-1 rounded-lg border bg-white px-3 py-2 text-center text-sm text-gray-900"
+              >
+                Dashboard
+              </Link>
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );

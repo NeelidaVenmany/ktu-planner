@@ -19,11 +19,10 @@ function exam(id: number, subjectId: number, date: string): ExamRow {
   return { id, subject_id: subjectId, exam_date: date, session: "AN", type: "university" };
 }
 
-function studied(moduleId: number, topic: string, confidence: number, when: Date): ProgressRow {
+function studied(moduleId: number, topic: string, when: Date): ProgressRow {
   return {
     module_id: moduleId,
     topic,
-    confidence,
     minutes_spent: 30,
     studied_at: when.toISOString(),
   };
@@ -44,12 +43,12 @@ describe("urgencyScore", () => {
 });
 
 describe("weaknessScore", () => {
-  it("is 1 for confidence 1 and 0 for confidence 5", () => {
-    expect(weaknessScore(1)).toBe(1);
-    expect(weaknessScore(5)).toBe(0);
-  });
-  it("is 0.5 for confidence 3", () => {
-    expect(weaknessScore(3)).toBe(0.5);
+  it("is highest for few revisions and 0 once the target is reached", () => {
+    expect(weaknessScore(0)).toBe(1);
+    expect(weaknessScore(1)).toBeCloseTo(2 / 3);
+    expect(weaknessScore(2)).toBeCloseTo(1 / 3);
+    expect(weaknessScore(3)).toBe(0);
+    expect(weaknessScore(7)).toBe(0);
   });
 });
 
@@ -89,31 +88,31 @@ describe("normalizeCredits", () => {
 });
 
 describe("scoreTopic", () => {
-  it("scores an untouched topic: 3*urgency + 2 untouched + weightage", () => {
+  it("scores an untouched topic: 3*urgency + 2 untouched", () => {
     const s = scoreTopic({
       daysToExam: 1,
-      confidence: null,
+      revisions: 0,
       daysSinceStudied: null,
       weightage: 0,
     });
     expect(s).toBeCloseTo(5);
   });
 
-  it("scores a weak, stale topic with the full formula", () => {
-    // 3*0.25 + 2*1 + 1.5*1 + 0 + 0.5 = 4.75
+  it("scores a barely revised, stale topic with the full formula", () => {
+    // 3*0.25 + 2*(2/3) + 1.5*1 + 0 + 0.5 = 4.0833
     const s = scoreTopic({
       daysToExam: 4,
-      confidence: 1,
+      revisions: 1,
       daysSinceStudied: 14,
       weightage: 0.5,
     });
-    expect(s).toBeCloseTo(4.75);
+    expect(s).toBeCloseTo(4.0833, 3);
   });
 
-  it("scores a confident, fresh topic low", () => {
+  it("scores a well revised, fresh topic low", () => {
     const s = scoreTopic({
       daysToExam: 10,
-      confidence: 5,
+      revisions: 3,
       daysSinceStudied: 0,
       weightage: 0,
     });
@@ -123,13 +122,13 @@ describe("scoreTopic", () => {
   it("adds 1 * credits to the score", () => {
     const base = scoreTopic({
       daysToExam: 1,
-      confidence: null,
+      revisions: 0,
       daysSinceStudied: null,
       weightage: 0,
     });
     const withCredits = scoreTopic({
       daysToExam: 1,
-      confidence: null,
+      revisions: 0,
       daysSinceStudied: null,
       weightage: 0,
       credits: 0.5,
@@ -146,8 +145,13 @@ describe("computeSuggestions", () => {
   ];
   const exams = [exam(1, 1, "2026-11-24"), exam(2, 2, "2026-11-30")];
 
-  it("puts an untouched topic above a confident recent one", () => {
-    const progress = [studied(1, "B", 5, new Date(2026, 10, 23, 9, 0, 0))];
+  it("puts an untouched topic above a well revised one", () => {
+    const today = new Date(2026, 10, 23, 9, 0, 0);
+    const progress = [
+      studied(1, "B", today),
+      studied(1, "B", today),
+      studied(1, "B", today),
+    ];
     const result = computeSuggestions(modules, progress, exams, NOW);
     const a = result.findIndex((s) => s.topic === "A");
     const b = result.findIndex((s) => s.topic === "B");
@@ -170,14 +174,21 @@ describe("computeSuggestions", () => {
     expect(result).toHaveLength(0);
   });
 
-  it("uses only the latest entry for a topic", () => {
+  it("skips a subject whose exam finished earlier today", () => {
+    const evening = new Date(2026, 10, 24, 17, 0, 0);
+    const result = computeSuggestions(modules, [], exams, evening);
+    expect(result.some((s) => s.subjectId === 1)).toBe(false);
+    expect(result.some((s) => s.subjectId === 2)).toBe(true);
+  });
+
+  it("counts every logged entry as one revision", () => {
     const progress = [
-      studied(1, "A", 1, new Date(2026, 10, 10, 9, 0, 0)),
-      studied(1, "A", 5, new Date(2026, 10, 22, 9, 0, 0)),
+      studied(1, "A", new Date(2026, 10, 10, 9, 0, 0)),
+      studied(1, "A", new Date(2026, 10, 22, 9, 0, 0)),
     ];
     const result = computeSuggestions(modules, progress, exams, NOW);
     const a = result.find((s) => s.topic === "A");
-    expect(a?.confidence).toBe(5);
+    expect(a?.revisions).toBe(2);
   });
 
   it("returns every topic of subjects that have an upcoming exam", () => {

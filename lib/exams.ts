@@ -19,6 +19,22 @@ export function daysUntil(examDate: string, now: Date = new Date()): number {
   return Math.round((exam.getTime() - today.getTime()) / 86400000);
 }
 
+// Minutes after midnight when each session ends (12:30 pm and 4:30 pm).
+const SESSION_END: Record<string, number> = {
+  FN: 12 * 60 + 30,
+  AN: 16 * 60 + 30,
+};
+
+// True once the exam's session has finished.
+export function isExamOver(e: ExamRow, now: Date = new Date()): boolean {
+  const days = daysUntil(e.exam_date, now);
+  if (days < 0) return true;
+  if (days > 0) return false;
+  const end = e.session ? SESSION_END[e.session.toUpperCase()] : undefined;
+  if (end === undefined) return false; // unknown session: keep it all day
+  return now.getHours() * 60 + now.getMinutes() >= end;
+}
+
 export function countdownLabel(days: number): string {
   if (days < 0) return "Done";
   if (days === 0) return "Today";
@@ -52,15 +68,14 @@ export function examLabel(e: ExamRow): string {
   return `${name}${e.session ? ` · ${e.session}` : ""}`;
 }
 
-// The soonest upcoming (or today) exam for each subject.
+// The soonest exam that has not finished yet, for each subject.
 export function nextExamBySubject(
   exams: ExamRow[],
   now: Date = new Date()
 ): Map<number, ExamRow> {
   const map = new Map<number, ExamRow>();
   for (const e of exams) {
-    const d = daysUntil(e.exam_date, now);
-    if (d < 0) continue;
+    if (isExamOver(e, now)) continue;
     const prev = map.get(e.subject_id);
     if (!prev || e.exam_date < prev.exam_date) map.set(e.subject_id, e);
   }

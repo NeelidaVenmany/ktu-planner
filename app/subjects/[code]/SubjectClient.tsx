@@ -5,9 +5,10 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase";
 import {
-  confidenceStyle,
-  latestByTopic,
   percent,
+  revisionCounts,
+  revisionLabel,
+  revisionStyle,
   topicKey,
   type ProgressRow,
 } from "@/lib/progress";
@@ -64,7 +65,7 @@ export default function SubjectPage() {
       if (mods.length > 0) {
         const { data: p, error: e3 } = await supabase
           .from("progress")
-          .select("module_id, topic, confidence, minutes_spent, studied_at")
+          .select("module_id, topic, minutes_spent, studied_at")
           .in("module_id", mods.map((x) => x.id));
         if (e3) { setError(e3.message); setLoading(false); return; }
         setProgress((p ?? []) as ProgressRow[]);
@@ -87,10 +88,10 @@ export default function SubjectPage() {
   if (error) return <main className="p-6 text-red-600">Error: {error}</main>;
   if (!subject) return <main className="p-6">Subject not found.</main>;
 
-  const latest = latestByTopic(progress);
+  const counts = revisionCounts(progress);
   const totalTopics = modules.reduce((n, m) => n + m.topics.length, 0);
   const coveredTopics = modules.reduce(
-    (n, m) => n + m.topics.filter((t) => latest.has(topicKey(m.id, t))).length,
+    (n, m) => n + m.topics.filter((t) => (counts.get(topicKey(m.id, t)) ?? 0) > 0).length,
     0
   );
   const overall = percent(coveredTopics, totalTopics);
@@ -135,7 +136,9 @@ export default function SubjectPage() {
 
       <div className="mt-4 space-y-4">
         {modules.map((m) => {
-          const covered = m.topics.filter((t) => latest.has(topicKey(m.id, t))).length;
+          const covered = m.topics.filter(
+            (t) => (counts.get(topicKey(m.id, t)) ?? 0) > 0
+          ).length;
           return (
             <section key={m.id} className="bg-white rounded-xl shadow p-4">
               <div className="flex items-center justify-between">
@@ -148,17 +151,15 @@ export default function SubjectPage() {
               </div>
               <ul className="mt-2 space-y-2 text-sm text-gray-700">
                 {m.topics.map((t, i) => {
-                  const row = latest.get(topicKey(m.id, t));
+                  const n = counts.get(topicKey(m.id, t)) ?? 0;
                   return (
                     <li key={i} className="flex items-start justify-between gap-3">
                       <span>{t}</span>
                       <span className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${confidenceStyle(
-                            row?.confidence
-                          )}`}
+                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${revisionStyle(n)}`}
                         >
-                          {row ? `${row.confidence}/5` : "new"}
+                          {revisionLabel(n)}
                         </span>
                         <Link
                           href={`/log?module=${m.id}&topic=${encodeURIComponent(t)}`}
